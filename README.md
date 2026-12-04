@@ -85,7 +85,7 @@ Na primeira inicialização o display mostra **"Connecting to WiFi..."**. Conect
 
 ### 2. Painel web
 
-Após conectar no WiFi, acesse **`http://microradar.local`** (ou o IP mostrado no Serial Monitor):
+Após conectar no WiFi, acesse **`http://vooradar.local`** (ou o IP mostrado no Serial Monitor):
 
 | Campo | Descrição |
 |-------|-----------|
