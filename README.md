@@ -53,7 +53,7 @@
 ```bash
 # Clone o repositório
 git clone <url-do-seu-repo>
-cd micro-radar-CYD-v2
+cd voo-radar-CYD
 
 # Build
 pio run
