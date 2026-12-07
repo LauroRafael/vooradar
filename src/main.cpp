@@ -10,6 +10,7 @@
 #include "OpenSkyAuthTokenHandler.h"
 #include "AircraftManager.h"
 #include "DrawHelpers.h"
+#include "Airports.h"
 #include "models/Aircraft.h"
 #include "models/TrackedAircraft.h"
 
@@ -28,10 +29,14 @@ AircraftManager aircraftManager(configServer, authHandler, http, tft);
 
 // ---- zoom + home touch UI (bottom bar, outside the 240x240 radar sprite) ----
 // layout: [HOME] a esquerda, [-][+] a direita, raio no meio
+// toque no titulo (y < RADAR_Y0) abre a 2a tela: lista de aeroportos
+enum Screen : uint8_t { SCR_RADAR, SCR_AIRPORTS };
+Screen currentScreen = SCR_RADAR;
+int presetIndex = 0; // 0 = SBAN Anapolis (default)
 int zoomBarY = 0;
 int btnHomeX = 0, btnMinusX = 0, btnPlusX = 0;
 int radarX0 = 0;
-constexpr int RADAR_Y0 = 34;
+constexpr int RADAR_Y0 = 26;
 constexpr int BTN_W = 48;
 constexpr int BTN_H = 26;
 unsigned long lastTouchMs = 0;
@@ -92,6 +97,151 @@ void drawZoomValue(bool force = false)
   tft.drawCentreString(line2, (cx0 + cx1) / 2, zoomBarY + 13);
 }
 
+// ---- 2a tela: presets de aeroporto (Anapolis = default) ----
+int resolvePresetIndex(double la, double lo)
+{
+  for (int i = 0; i < NUM_PRESETS; i++) {
+    if (fabs(la - PRESET_AIRPORTS[i].lat) < 0.002 &&
+        fabs(lo - PRESET_AIRPORTS[i].lon) < 0.002) return i;
+  }
+  return -1; // custom (lat/lon manual via web)
+}
+
+int resolvePresetByIcao(const String& icao)
+{
+  for (int i = 0; i < NUM_PRESETS; i++) {
+    if (icao == PRESET_AIRPORTS[i].icao) return i;
+  }
+  return -1;
+}
+
+void refreshPresetIndex()
+{
+  // prefere o ICAO salvo; senao tenta casar por lat/lon; senao default SBAN
+  Preferences p;
+  p.begin("config", true);
+  const String saved = p.getString("airport", "");
+  p.end();
+  int idx = resolvePresetByIcao(saved);
+  if (idx < 0) idx = resolvePresetIndex(aircraftManager.GetHomeLat(), aircraftManager.GetHomeLon());
+  presetIndex = (idx < 0) ? 0 : idx;
+}
+
+void drawRadarStatic()
+{
+  tft.fillScreen(lgfx::color888(0, 0, 0));
+  tft.setTextColor(lgfx::color888(0, 255, 0));
+  tft.setTextSize(1);
+  char title[32];
+  if (presetIndex >= 0 && presetIndex < NUM_PRESETS)
+    snprintf(title, sizeof(title), "Voo Radar %s", PRESET_AIRPORTS[presetIndex].icao);
+  else
+    snprintf(title, sizeof(title), "Voo Radar");
+  tft.drawCentreString(title, tft.width() / 2, 6);
+  // dica discreta de que o titulo abre a lista
+  tft.setTextColor(lgfx::color888(0, 120, 0));
+  tft.drawCentreString("toque titulo: aeroportos", tft.width() / 2, 15);
+  tft.setTextColor(lgfx::color888(0, 120, 0));
+  tft.drawCentreString("Lauro Rafael", tft.width() / 2, tft.height() - 14);
+  drawZoomChrome(false, false, false);
+  drawZoomValue(true);
+}
+
+// layout da lista: 4 botoes grandes + VOLTAR. Mesma conta no draw e no touch.
+void airportListLayout(int& y0, int& bh, int& gap, int& backY)
+{
+  y0 = 44; bh = 50; gap = 8;
+  backY = tft.height() - 38;
+}
+
+bool inRect(int tx, int ty, int x, int y, int w, int h)
+{
+  return tx >= x && tx < x + w && ty >= y && ty < y + h;
+}
+
+void drawAirportScreen()
+{
+  tft.fillScreen(lgfx::color888(0, 0, 0));
+  tft.setTextSize(2);
+  tft.setTextColor(lgfx::color888(0, 255, 0));
+  tft.drawCentreString("AEROPORTOS", tft.width() / 2, 6);
+  tft.setTextSize(1);
+  tft.setTextColor(lgfx::color888(0, 200, 0));
+  tft.drawCentreString("toque p/ centrar o radar", tft.width() / 2, 26);
+
+  int y0, bh, gap, backY;
+  airportListLayout(y0, bh, gap, backY);
+  const int bx = 12, bw = tft.width() - 24;
+
+  for (int i = 0; i < NUM_PRESETS; i++) {
+    const int by = y0 + i * (bh + gap);
+    const bool sel = (i == presetIndex);
+    const uint32_t bg = sel ? lgfx::color888(0, 90, 0) : lgfx::color888(0, 0, 0);
+    const uint32_t fg = sel ? lgfx::color888(255, 255, 0) : lgfx::color888(0, 200, 0);
+    tft.fillRoundRect(bx, by, bw, bh, 8, bg);
+    tft.drawRoundRect(bx, by, bw, bh, 8, lgfx::color888(0, 200, 0));
+    tft.setTextSize(2);
+    tft.setTextColor(fg, bg);
+    char line1[32];
+    snprintf(line1, sizeof(line1), "%s %s", PRESET_AIRPORTS[i].icao, PRESET_AIRPORTS[i].city);
+    tft.drawCentreString(line1, tft.width() / 2, by + 8);
+    tft.setTextSize(1);
+    char line2[48];
+    snprintf(line2, sizeof(line2), "%.4f, %.4f", (double)PRESET_AIRPORTS[i].lat, (double)PRESET_AIRPORTS[i].lon);
+    tft.drawCentreString(line2, tft.width() / 2, by + 30);
+  }
+  // voltar
+  tft.fillRoundRect(bx, backY, bw, 28, 8, lgfx::color888(0, 0, 0));
+  tft.drawRoundRect(bx, backY, bw, 28, 8, lgfx::color888(0, 200, 0));
+  tft.setTextSize(2);
+  tft.setTextColor(lgfx::color888(0, 200, 0));
+  tft.drawCentreString("VOLTAR", tft.width() / 2, backY + 6);
+  tft.setTextColor(lgfx::color888(0, 255, 0));
+}
+
+void selectPresetAndBack(int idx)
+{
+  if (idx < 0 || idx >= NUM_PRESETS) return;
+  presetIndex = idx;
+  aircraftManager.SetHome(PRESET_AIRPORTS[idx].lat, PRESET_AIRPORTS[idx].lon);
+  Preferences p;
+  p.begin("config", false);
+  p.putString("airport", PRESET_AIRPORTS[idx].icao);
+  p.end();
+  lastShownRadius = -1; // forca refresh do raio
+  currentScreen = SCR_RADAR;
+  heldButton = 0;
+  radarDragging = false;
+  drawRadarStatic();
+}
+
+void handleAirportTouch()
+{
+  uint16_t tx, ty;
+  const bool pressed = tft.getTouch(&tx, &ty) > 0;
+  const unsigned long now = millis();
+  if (!pressed) return;
+  if (now - lastTouchMs < 300) return; // debounce
+  lastTouchMs = now;
+
+  int y0, bh, gap, backY;
+  airportListLayout(y0, bh, gap, backY);
+  const int bx = 12, bw = tft.width() - 24;
+
+  for (int i = 0; i < NUM_PRESETS; i++) {
+    const int by = y0 + i * (bh + gap);
+    if (inRect(tx, ty, bx, by, bw, bh)) {
+      Serial.printf("[APTO] %s selecionado\n", PRESET_AIRPORTS[i].icao);
+      selectPresetAndBack(i);
+      return;
+    }
+  }
+  if (inRect(tx, ty, bx, backY, bw, 28)) {
+    currentScreen = SCR_RADAR;
+    drawRadarStatic();
+  }
+}
+
 void handleZoomTouch()
 {
   uint16_t tx, ty;
@@ -121,6 +271,18 @@ void handleZoomTouch()
     lastDbg = now;
     Serial.printf("[TOUCH] x=%d y=%d pan=%.4f,%.4f\n",
       tx, ty, aircraftManager.GetViewLat(), aircraftManager.GetViewLon());
+  }
+
+  // 0) titulo -> 2a tela (lista de aeroportos)
+  if (ty < (uint16_t)RADAR_Y0) {
+    if (now - lastTouchMs < 300) return;
+    lastTouchMs = now;
+    radarDragging = false;
+    heldButton = 0;
+    currentScreen = SCR_AIRPORTS;
+    drawAirportScreen();
+    Serial.println("[APTO] abrindo lista");
+    return;
   }
 
   // 1) botoes HOME/-/+ : casa e zoom (zoom com auto-repeat)
@@ -332,27 +494,21 @@ void setup()
   // initialise aircraft manager
   aircraftManager.Initialise();
 
-  // zoom bar lives between radar bottom (yOffset 34 + 240) and credit line
+  // zoom bar lives between radar bottom (yOffset 26 + 240) and credit line
   // layout: [H] esquerda | raio no meio | [-][+] direita
-  constexpr int yOffsetStatic = 34;
+  constexpr int yOffsetStatic = RADAR_Y0;
   radarX0 = (tft.width() - SCREEN_SIZE) / 2;
-  zoomBarY = yOffsetStatic + SCREEN_SIZE + 4;
+  zoomBarY = yOffsetStatic + SCREEN_SIZE + 6;
   // keep the bar clear of the credit line on small displays
   if (zoomBarY + BTN_H > tft.height() - 16) zoomBarY = tft.height() - 16 - BTN_H;
   btnHomeX = 8;
   btnPlusX = tft.width() - 8 - BTN_W;
   btnMinusX = btnPlusX - 6 - BTN_W;
 
+  // preset atual (Anapolis/SBAN de fabrica)
+  refreshPresetIndex();
   // static chrome: drawn once, the radar square repaints on top of it each frame
-  tft.fillScreen(lgfx::color888(0, 0, 0));
-  tft.setTextColor(lgfx::color888(0, 255, 0));
-  tft.setTextSize(2);
-  tft.drawCentreString("Voo Radar", tft.width() / 2, 8);
-  tft.setTextColor(lgfx::color888(0, 120, 0));
-  tft.setTextSize(1);
-  tft.drawCentreString("Lauro Rafael", tft.width() / 2, tft.height() - 14);
-  drawZoomChrome(false, false, false);
-  drawZoomValue(true);
+  drawRadarStatic();
 }
 
 void renderRadarFrame()
@@ -381,7 +537,17 @@ void renderRadarFrame()
 void loop()
 {
   aircraftManager.Update();
+
+  if (currentScreen == SCR_AIRPORTS) {
+    handleAirportTouch();
+    delay(20); // lista estatica: sem redraw do radar
+    return;
+  }
+
   handleZoomTouch();
+  // o toque no titulo pode ter trocado p/ AEROPORTOS no meio do handler:
+  // nesse caso nao redesenha o radar por cima da lista
+  if (currentScreen != SCR_RADAR) return;
 
   // draw cycle
   renderRadarFrame();
@@ -389,7 +555,7 @@ void loop()
   // radar square is centred horizontally; sits below the title (Voo Radar / Credit
   // text are drawn once in setup() and live outside this sprite, so they aren't overwritten)
   const int xOffset = (tft.width() - SCREEN_SIZE) / 2;
-  const int yOffset = 34;
+  const int yOffset = RADAR_Y0;
   backbuffer.pushSprite(xOffset, yOffset);
 
   // live radius readout follows the smooth zoom animation

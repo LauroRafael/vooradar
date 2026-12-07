@@ -16,9 +16,11 @@ void AircraftManager::Initialise()
     planeIconSprite.pushImage(0, 0, PLANE_ICON_SIZE, PLANE_ICON_SIZE, planeUp);
     planeIconSprite.setPivot(PLANE_ICON_SIZE / 2.0f, PLANE_ICON_SIZE / 2.0f);
 
-    // get centre point + radius
-    lat = configServer.GetStoredString("latitude").toDouble();
-    lon = configServer.GetStoredString("longitude").toDouble();
+    // get centre point + radius (vazio = default Anapolis/SBAN)
+    const String slat = configServer.GetStoredString("latitude");
+    const String slon = configServer.GetStoredString("longitude");
+    lat = slat.isEmpty() ? -16.2292 : slat.toDouble();
+    lon = slon.isEmpty() ? -48.9643 : slon.toDouble();
     rad = configServer.GetStoredString("radius").toDouble();
     if (!(rad >= RADIUS_MIN && rad <= RADIUS_MAX)) {
         // first boot with empty NVS, or a stale out-of-range value
@@ -289,6 +291,20 @@ void AircraftManager::Recenter()
     viewLon = lon;
     RequestRefetch();
     Serial.println("[PAN] recenter -> home");
+}
+
+void AircraftManager::SetHome(double newLat, double newLon)
+{
+    lat = newLat;
+    lon = newLon;
+    viewLat = lat;
+    viewLon = lon;
+    prefs.begin("config", false);
+    prefs.putString("latitude", String(lat, 6));
+    prefs.putString("longitude", String(lon, 6));
+    prefs.end();
+    RequestRefetch();
+    Serial.printf("[HOME] base -> %.4f, %.4f\n", lat, lon);
 }
 
 void AircraftManager::PanEnded()

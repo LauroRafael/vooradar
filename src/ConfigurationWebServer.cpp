@@ -23,6 +23,7 @@ static const char CONFIG_HTML[] PROGMEM = R"HTML(
                         <span>Latitude:</span>
                         <input
                             name="latitude"
+                            id="latInput"
                             type="number"
                             min="-90"
                             step="0.000001"
@@ -35,6 +36,7 @@ static const char CONFIG_HTML[] PROGMEM = R"HTML(
                         <span>Longitude:</span>
                         <input
                             name="longitude"
+                            id="lonInput"
                             type="number"
                             min="-180"
                             step="0.000001"
@@ -42,6 +44,20 @@ static const char CONFIG_HTML[] PROGMEM = R"HTML(
                             value='%LONGITUDE%'
                             class="border border-green-500 bg-gray-900 w-full px-3 py-2 text-lg sm:text-base sm:px-1 sm:py-0">
                     </label>
+                </div>
+
+                <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2">
+                    <span>Aeroporto base:</span>
+                    <select
+                        id="airportPreset"
+                        name="airport"
+                        class="border border-green-500 bg-gray-900 w-full sm:w-auto px-3 py-2 text-lg sm:text-base sm:px-2 sm:py-1">
+                        <option value="SBAN">SBAN - Anapolis (default)</option>
+                        <option value="SBGR">SBGR - Guarulhos</option>
+                        <option value="SBGO">SBGO - Goiania</option>
+                        <option value="SBBR">SBBR - Brasilia</option>
+                        <option value="custom">Personalizado (manual)</option>
+                    </select>
                 </div>
 
                 <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2">
@@ -148,6 +164,38 @@ static const char CONFIG_HTML[] PROGMEM = R"HTML(
 
         <script>
             (function() {
+                // presets: mesma base do firmware (Airports.h). SBAN = default.
+                const PRESETS = {
+                    SBAN: { lat: '-16.2292', lon: '-48.9643' },
+                    SBGR: { lat: '-23.4356', lon: '-46.4731' },
+                    SBGO: { lat: '-16.6321', lon: '-49.2207' },
+                    SBBR: { lat: '-15.8692', lon: '-47.9208' }
+                };
+                const sel = document.getElementById('airportPreset');
+                const latEl = document.getElementById('latInput');
+                const lonEl = document.getElementById('lonInput');
+                function detect() {
+                    if (!sel || !latEl || !lonEl) return;
+                    const la = (latEl.value || '').replace(',', '.').trim();
+                    const lo = (lonEl.value || '').replace(',', '.').trim();
+                    let found = 'custom';
+                    for (const k in PRESETS) {
+                        if (Math.abs(parseFloat(la) - parseFloat(PRESETS[k].lat)) < 0.002 &&
+                            Math.abs(parseFloat(lo) - parseFloat(PRESETS[k].lon)) < 0.002) { found = k; break; }
+                    }
+                    // vazio (primeiro boot antigo) = SBAN default
+                    if ((la === '' && lo === '') || (la === '0' && lo === '0')) found = 'SBAN';
+                    sel.value = found;
+                }
+                if (sel) sel.addEventListener('change', () => {
+                    const p = PRESETS[sel.value];
+                    if (p && latEl && lonEl) { latEl.value = p.lat; lonEl.value = p.lon; }
+                });
+                if (latEl) latEl.addEventListener('input', () => { if (sel) sel.value = 'custom'; });
+                if (lonEl) lonEl.addEventListener('input', () => { if (sel) sel.value = 'custom'; });
+                detect();
+            })();
+            (function() {
                 const input = document.getElementById('radiusInput');
                 const hint = document.getElementById('radiusHint');
                 const form = document.getElementById('cfg');
@@ -227,8 +275,9 @@ void ConfigurationWebServer::EnsureNamespaceExists() {
         }
     };
 
-    ensureDefault("latitude", "");
-    ensureDefault("longitude", "");
+    ensureDefault("latitude", "-16.2292");
+    ensureDefault("longitude", "-48.9643");
+    ensureDefault("airport", "SBAN");
     ensureDefault("radius", "1.0");
     ensureDefault("opensky-id", "");
     ensureDefault("opensky-secret", "");
@@ -254,8 +303,8 @@ void ConfigurationWebServer::Initialise() {
 
         // read all values up front so the processor lambda can capture by value
         prefs.begin("config", true);
-        const String latitude = prefs.getString("latitude", "");
-        const String longitude = prefs.getString("longitude", "");
+        String latitude = prefs.getString("latitude", "");
+        String longitude = prefs.getString("longitude", "");
         const String radius = prefs.getString("radius", "1.0");
         const String openskyClientId = prefs.getString("opensky-id", "");
         String openskySecret = prefs.getString("opensky-secret", "");
@@ -264,6 +313,11 @@ void ConfigurationWebServer::Initialise() {
         const String infoTextEnabled = prefs.getString("infotext", "true");
         const String triangleEnabled = prefs.getString("triangle", "true");
         prefs.end();
+        // aparelhos antigos com NVS vazia caem no default SBAN/Anapolis
+        if (latitude.isEmpty() && longitude.isEmpty()) {
+            latitude = "-16.2292";
+            longitude = "-48.9643";
+        }
 
         // mask secret before sending to client
         std::fill(openskySecret.begin(), openskySecret.end(), '*');
@@ -325,6 +379,7 @@ void ConfigurationWebServer::Initialise() {
         TrySaveDecimalParam("radius");
         TrySaveDecimalParam("scanspeed");
         TrySaveParam("opensky-id");
+        TrySaveParam("airport");
 
         const auto* param = request->getParam("opensky-secret", true);
         if (param != nullptr) {

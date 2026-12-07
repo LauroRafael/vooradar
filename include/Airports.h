@@ -10,6 +10,7 @@ struct Airport {
 };
 
 static constexpr Airport AIRPORTS[] = {
+    {"SBAN", -16.2292f, -48.9643f}, // Anapolis (Base Aerea)
     {"SBGR", -23.4356f, -46.4731f}, // Guarulhos
     {"SBSP", -23.6267f, -46.6564f}, // Congonhas
     {"SBKP", -23.0074f, -47.1345f}, // Viracopos
@@ -50,3 +51,21 @@ static constexpr Airport AIRPORTS[] = {
 };
 
 static constexpr int NUM_AIRPORTS = sizeof(AIRPORTS) / sizeof(AIRPORTS[0]);
+
+// Presets da tela de aeroportos / painel web. Indice 0 = default (Anapolis).
+// Nomes sem acento (fonte do TFT nao tem glifos).
+struct PresetAirport {
+    const char* icao;
+    const char* city;
+    float lat;
+    float lon;
+};
+
+static constexpr PresetAirport PRESET_AIRPORTS[] = {
+    {"SBAN", "Anapolis",  -16.2292f, -48.9643f},
+    {"SBGR", "Guarulhos", -23.4356f, -46.4731f},
+    {"SBGO", "Goiania",   -16.6321f, -49.2207f},
+    {"SBBR", "Brasilia",  -15.8692f, -47.9208f},
+};
+
+static constexpr int NUM_PRESETS = sizeof(PRESET_AIRPORTS) / sizeof(PRESET_AIRPORTS[0]);

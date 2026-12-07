@@ -83,4 +83,8 @@ public:
     bool IsPanned() const;
     double GetViewLat() const { return viewLat; }
     double GetViewLon() const { return viewLon; }
+    // troca a base (preset de aeroporto): atualiza casa + vista e persiste na NVS
+    void SetHome(double newLat, double newLon);
+    double GetHomeLat() const { return lat; }
+    double GetHomeLon() const { return lon; }
 };
