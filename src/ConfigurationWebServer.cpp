@@ -157,9 +157,11 @@ static const char CONFIG_HTML[] PROGMEM = R"HTML(
             </form>
         </fieldset>
 
-        <div class="w-full max-w-2xl mx-auto sm:m-10 mt-4 text-center">
+        <div class="w-full max-w-2xl mx-auto sm:m-10 mt-4 text-center flex flex-col sm:flex-row gap-3 justify-center">
             <a href="https://map.opensky-network.org/" target="_blank" rel="noopener"
                 class="inline-block border border-green-500 px-6 py-3 text-lg sm:text-base rounded hover:bg-green-500 hover:text-black">Abrir mapa OpenSky em nova aba</a>
+            <a href="https://adsb.lol/" target="_blank" rel="noopener"
+                class="inline-block border border-green-500 px-6 py-3 text-lg sm:text-base rounded hover:bg-green-500 hover:text-black">Abrir adsb.lol em nova aba</a>
         </div>
 
         <script>
