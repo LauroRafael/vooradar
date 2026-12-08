@@ -28,6 +28,7 @@ HttpResult HttpRequestManager::Get(const String& url, const std::vector<std::pai
     const String fullUrl = url + queryParams;
 
     http.begin(fullUrl);
+    http.setTimeout(10000); // polling frequente: nao pode travar o loop do radar
 
     // add headers to request
     for (const auto& header : headers) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <vector>
 #include <Preferences.h>
 
 #include "models/TrackedAircraft.h"
@@ -34,8 +35,13 @@ private:
     bool displayInfoText = true;
     bool displayTriangles = true;
 
-    unsigned long fetchInterval = 0;
-    unsigned long lastFetch = 999999;
+    unsigned long fetchInterval = 0; // OpenSky (fallback): 400/dia anonimo, 4000/dia autenticado
+    unsigned long lastOpenSkyFetch = 999999;
+    // adsb.fi (fonte principal): limite de 1 req/s -> polling de 15s tem folga enorme
+    static constexpr unsigned long ADSBFI_INTERVAL_MS = 15000;
+    static constexpr unsigned long ADSBFI_REFETCH_THROTTLE_MS = 10000;
+    // inicial forca o primeiro fetch imediato no boot (wrap-around proposital de unsigned)
+    unsigned long lastAdsbfiFetch = 0UL - ADSBFI_INTERVAL_MS;
 
     ConfigurationWebServer& configServer;
     OpenSkyAuthTokenHandler& authHandler;
@@ -52,6 +58,10 @@ private:
     void DrawRangeLabels(LGFX_Sprite& backbuffer) const;
     void DrawAirports(LGFX_Sprite& backbuffer) const;
     void DrawHome(LGFX_Sprite& backbuffer) const;
+    // fontes de dados: adsb.fi (principal, ~15s) + OpenSky (fallback, respeita cota)
+    bool FetchAdsbfi();
+    bool FetchOpenSky();
+    void MergeAircraft(std::vector<Aircraft>& aircraft, unsigned long now);
     void ClampAndApplyRadius(double value);
     std::pair<int, int> ProjectCoordinateToScreen(float predLat, float predLon) const;
     void DrawAircraftInfo(LGFX_Sprite& backbuffer, int x, int y, const TrackedAircraft& tracked) const;
