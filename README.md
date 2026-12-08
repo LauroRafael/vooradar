@@ -52,7 +52,7 @@
 
 ```bash
 # Clone o repositório
-git clone <url-do-seu-repo>
+git clone https://github.com/LauroRafael/vooradar.git
 cd voo-radar-CYD
 
 # Build
