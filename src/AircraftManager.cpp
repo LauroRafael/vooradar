@@ -37,7 +37,8 @@ void AircraftManager::Initialise()
     if (!renderText.isEmpty()) displayInfoText = renderText == "true" ? true : false;
     if (!renderTris.isEmpty()) displayTriangles = renderTris == "true" ? true : false;
 
-    // calculate how often we can call OpenSky API before being rate limited
+    // cota do fallback OpenSky (400/dia anonimo, 4000/dia autenticado);
+    // a fonte principal (adsb.fi) usa intervalo fixo de 15s
     constexpr int MS_PER_DAY = 24 * 60 * 60 * 1000;
     constexpr int ANONYMOUS_TOKENS_PER_DAY = 400;
     constexpr int AUTHED_TOKENS_PER_DAY = 4000;
@@ -71,71 +72,183 @@ void AircraftManager::Update()
         Serial.printf("[ZOOM] radius saved: %.4f deg\n", rad);
     }
 
-    // fetch cycle
-    if (now - lastFetch >= fetchInterval) {
-        lastFetch = now;
-
-        // auth
-        const String token = authHandler.GetValidToken(
-            configServer.GetStoredString("opensky-id"),
-            configServer.GetStoredString("opensky-secret")
-        );
-
-        std::vector<std::pair<String, String>> headers = {};
-        if (!token.isEmpty()) headers.push_back({ "Authorization", "Bearer " + token });
-
-        // request (bounding box follows the pan so exploring loads new targets)
-        HttpResult result = http.Get(
-            "https://opensky-network.org/api/states/all",
-            {
-              {"lamin", String(viewLat - rad)},
-              {"lamax", String(viewLat + rad)},
-              {"lomin", String(viewLon - rad)},
-              {"lomax", String(viewLon + rad)}
-            },
-            headers
-        );
-
-        // If request failed, skip this update (keep old tracks predicting)
-        if (!result.success) {
-            Serial.print("[FETCH] OpenSky falhou: ");
-            Serial.println(result.errorMessage);
-            return;
+    // fonte principal: adsb.fi (limite 1 req/s -> polling a cada 15s)
+    if (now - lastAdsbfiFetch >= ADSBFI_INTERVAL_MS) {
+        lastAdsbfiFetch = now;
+        if (!FetchAdsbfi()) {
+            // fallback: OpenSky, respeitando a cota diaria (400 anon / 4000 authed)
+            if (now - lastOpenSkyFetch >= fetchInterval) {
+                lastOpenSkyFetch = now;
+                FetchOpenSky();
+            } else {
+                Serial.println("[FETCH] adsb.fi falhou e OpenSky em throttle - mantendo alvos");
+            }
         }
+    }
+}
 
-        // track com filtro: so os 10 campos usados (economiza RAM no ESP32)
-        JsonDocument filter;
-        for (int idx : {0, 1, 3, 4, 5, 6, 7, 8, 9, 10})
-            filter["states"][0][idx] = true;
+bool AircraftManager::FetchAdsbfi()
+{
+    // adsb.fi usa raio em milhas nauticas (max 250); 1 grau ~= 60 NM
+    const int distNm = constrain((int)(rad * 60.0 + 0.5), 1, 250);
+    const String url = "https://opendata.adsb.fi/api/v3/lat/" + String(viewLat, 4) +
+        "/lon/" + String(viewLon, 4) + "/dist/" + String(distNm);
 
-        JsonDocument doc;
-        DeserializationError derr = deserializeJson(doc, result.response,
-            DeserializationOption::Filter(filter));
-        if (derr) {
-            Serial.printf("[FETCH] JSON erro: %s (resp %u bytes, heap %u) - mantendo alvos antigos\n",
-                derr.c_str(), result.response.length(), ESP.getFreeHeap());
-            return;
+    HttpResult result = http.Get(url);
+    if (!result.success) {
+        Serial.print("[FETCH] adsb.fi falhou: ");
+        Serial.println(result.errorMessage);
+        return false;
+    }
+
+    // so os campos usados (economiza RAM no ESP32)
+    JsonDocument filter;
+    filter["ac"][0]["hex"] = true;
+    filter["ac"][0]["flight"] = true;
+    filter["ac"][0]["lat"] = true;
+    filter["ac"][0]["lon"] = true;
+    filter["ac"][0]["alt_baro"] = true;
+    filter["ac"][0]["alt_geom"] = true;
+    filter["ac"][0]["gs"] = true;
+    filter["ac"][0]["track"] = true;
+    filter["ac"][0]["calc_track"] = true;
+    filter["ac"][0]["seen_pos"] = true;
+    filter["ac"][0]["baro_rate"] = true;
+    filter["ac"][0]["squawk"] = true;
+
+    JsonDocument doc;
+    DeserializationError derr = deserializeJson(doc, result.response,
+        DeserializationOption::Filter(filter));
+    if (derr) {
+        Serial.printf("[FETCH] adsb.fi JSON erro: %s (resp %u bytes, heap %u)\n",
+            derr.c_str(), result.response.length(), ESP.getFreeHeap());
+        return false;
+    }
+
+    JsonArray arr = doc["ac"];
+    if (arr.isNull()) {
+        Serial.println("[FETCH] adsb.fi sem campo 'ac' - mantendo alvos");
+        return false;
+    }
+
+    // adsb.fi entrega alt em pes (ou a string "ground") e velocidade em kt.
+    // O modelo interno usa metros e m/s (a predicao assume m/s),
+    // entao converte aqui; o display reconverte p/ ft/kt.
+    constexpr float FT_TO_M = 0.3048f;
+    constexpr float KT_TO_MS = 0.514444f;
+    constexpr float FPM_TO_MS = 0.00508f;
+
+    std::vector<Aircraft> aircraft;
+    const long tsec = millis() / 1000;
+    for (JsonVariant v : arr) {
+        JsonObject o = v.as<JsonObject>();
+        Aircraft a;
+        a.icao24 = o["hex"].isNull() ? "" : o["hex"].as<String>();
+        if (a.icao24.isEmpty()) continue;
+        String cs = o["flight"].isNull() ? "" : o["flight"].as<String>();
+        cs.trim();
+        a.callsign = cs.isEmpty() ? a.icao24 : cs;
+        a.originCountry = "";
+        const float seenPos = o["seen_pos"].isNull() ? 0.0f : o["seen_pos"].as<float>();
+        a.lastContact = tsec;
+        a.timePosition = tsec - (long)seenPos;
+        if (a.timePosition < 0) a.timePosition = 0;
+        a.latitude = o["lat"].isNull() ? 0.0f : o["lat"].as<float>();
+        a.longitude = o["lon"].isNull() ? 0.0f : o["lon"].as<float>();
+        if (a.latitude == 0.0f && a.longitude == 0.0f) continue; // sem posicao valida
+        if (o["alt_baro"].is<const char*>()) {
+            a.onGround = true; // "ground"
+            a.baroAltitude = 0.0f;
+        } else {
+            a.onGround = false;
+            a.baroAltitude = o["alt_baro"].isNull() ? 0.0f : o["alt_baro"].as<float>() * FT_TO_M;
         }
-        auto aircraft = JsonParser::ParseArray<Aircraft>(doc["states"]);
-        Serial.printf("[FETCH] %u aeronaves (heap %u)\n", aircraft.size(), ESP.getFreeHeap());
-        now = millis(); // override with post-parse timestamp
+        a.velocity = o["gs"].isNull() ? 0.0f : o["gs"].as<float>() * KT_TO_MS;
+        if (o["track"].isNull())
+            // alvos MLAT as vezes so tem calc_track
+            a.trueTrack = o["calc_track"].isNull() ? 0.0f : o["calc_track"].as<float>();
+        else
+            a.trueTrack = o["track"].as<float>();
+        a.verticalRate = o["baro_rate"].isNull() ? 0.0f : o["baro_rate"].as<float>() * FPM_TO_MS;
+        a.geoAltitude = o["alt_geom"].isNull() ? 0.0f : o["alt_geom"].as<float>() * FT_TO_M;
+        a.squawk = o["squawk"].isNull() ? "" : o["squawk"].as<String>();
+        a.spi = false;
+        a.positionSource = 0;
+        a.category = 0;
+        aircraft.push_back(a);
+    }
 
-        for (auto& ac : aircraft) {
-            auto it = trackedAircraft.find(ac.icao24);
-            if (it == trackedAircraft.end())
-                trackedAircraft.emplace(ac.icao24, TrackedAircraft{ ac, now });
-            else
-                it->second.Update(ac, now);
-        }
+    Serial.printf("[FETCH] adsb.fi: %u aeronaves (heap %u)\n", aircraft.size(), ESP.getFreeHeap());
+    MergeAircraft(aircraft, millis()); // timestamp pos-parse
+    return true;
+}
 
-        // remove any planes that disappeared from the feed
-        for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
-            bool aircraftPresent = std::any_of(aircraft.begin(), aircraft.end(), [&](const Aircraft& ac) { return ac.icao24 == it->first; });
-            if (!aircraftPresent)
-                it = trackedAircraft.erase(it);
-            else
-                ++it;
-        }
+bool AircraftManager::FetchOpenSky()
+{
+    // auth
+    const String token = authHandler.GetValidToken(
+        configServer.GetStoredString("opensky-id"),
+        configServer.GetStoredString("opensky-secret")
+    );
+
+    std::vector<std::pair<String, String>> headers = {};
+    if (!token.isEmpty()) headers.push_back({ "Authorization", "Bearer " + token });
+
+    // request (bounding box follows the pan so exploring loads new targets)
+    HttpResult result = http.Get(
+        "https://opensky-network.org/api/states/all",
+        {
+          {"lamin", String(viewLat - rad)},
+          {"lamax", String(viewLat + rad)},
+          {"lomin", String(viewLon - rad)},
+          {"lomax", String(viewLon + rad)}
+        },
+        headers
+    );
+
+    // If request failed, skip this update (keep old tracks predicting)
+    if (!result.success) {
+        Serial.print("[FETCH] OpenSky falhou: ");
+        Serial.println(result.errorMessage);
+        return false;
+    }
+
+    // track com filtro: so os 10 campos usados (economiza RAM no ESP32)
+    JsonDocument filter;
+    for (int idx : {0, 1, 3, 4, 5, 6, 7, 8, 9, 10})
+        filter["states"][0][idx] = true;
+
+    JsonDocument doc;
+    DeserializationError derr = deserializeJson(doc, result.response,
+        DeserializationOption::Filter(filter));
+    if (derr) {
+        Serial.printf("[FETCH] OpenSky JSON erro: %s (resp %u bytes, heap %u) - mantendo alvos antigos\n",
+            derr.c_str(), result.response.length(), ESP.getFreeHeap());
+        return false;
+    }
+    auto aircraft = JsonParser::ParseArray<Aircraft>(doc["states"]);
+    Serial.printf("[FETCH] OpenSky (fallback): %u aeronaves (heap %u)\n", aircraft.size(), ESP.getFreeHeap());
+    MergeAircraft(aircraft, millis()); // timestamp pos-parse
+    return true;
+}
+
+void AircraftManager::MergeAircraft(std::vector<Aircraft>& aircraft, unsigned long now)
+{
+    for (auto& ac : aircraft) {
+        auto it = trackedAircraft.find(ac.icao24);
+        if (it == trackedAircraft.end())
+            trackedAircraft.emplace(ac.icao24, TrackedAircraft{ ac, now });
+        else
+            it->second.Update(ac, now);
+    }
+
+    // remove any planes that disappeared from the feed
+    for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
+        bool aircraftPresent = std::any_of(aircraft.begin(), aircraft.end(), [&](const Aircraft& ac) { return ac.icao24 == it->first; });
+        if (!aircraftPresent)
+            it = trackedAircraft.erase(it);
+        else
+            ++it;
     }
 }
 
@@ -314,12 +427,16 @@ void AircraftManager::PanEnded()
 
 void AircraftManager::RequestRefetch()
 {
-    // OpenSky anonimo: ~400 req/dia. Sem throttle, zoom/pan esgota a cota
-    // (429) e as atualizacoes "param" por horas. Minimo 30s entre forcados.
+    // zoom/pan forca refetch da fonte principal (adsb.fi, throttle 10s).
+    // O fallback OpenSky mantem throttle proprio de 30s p/ nao esgotar
+    // a cota diaria (429 trava as atualizacoes por horas).
     const unsigned long now = millis();
-    if (now - lastFetch >= 30000) {
-        lastFetch = 0;
-        Serial.println("[FETCH] refetch forcado (zoom/pan)");
+    if (now - lastAdsbfiFetch >= ADSBFI_REFETCH_THROTTLE_MS) {
+        lastAdsbfiFetch = 0;
+        Serial.println("[FETCH] refetch forcado (zoom/pan) via adsb.fi");
+    }
+    if (now - lastOpenSkyFetch >= 30000) {
+        lastOpenSkyFetch = 0;
     }
 }
 

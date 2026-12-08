@@ -111,7 +111,7 @@ Clique em **Salvar e reiniciar**. O botão **Abrir mapa OpenSky em nova aba** ab
 - **WiFi:** WiFiManager 2.0.17
 - **Web:** ESP Async WebServer 3.0.6 + AsyncTCP 3.3.2
 - **JSON:** ArduinoJson 7.4.3 (com filtro de campos pra economizar RAM)
-- **Dados:** OpenSky Network `states/all` (bbox segue o pan, refetch com throttle de 30s)
+- **Dados:** adsb.fi `v3 lat/lon/dist` (principal, polling ~15s, ft/kt nativos) + fallback OpenSky `states/all` (bbox segue o pan, respeita cota 400/4000 por dia)
 
 ---
 
