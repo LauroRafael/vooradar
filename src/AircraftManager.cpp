@@ -375,11 +375,16 @@ void AircraftManager::DrawAircraftInfo(LGFX_Sprite& backbuffer, int x, int y, co
 {
     const int lineHeight = tft.fontHeight() + 1;
 
+    // OpenSky entrega velocidade em m/s e altitude em metros;
+    // no radar exibe no padrao aviacao: kt e ft.
+    const int speedKt = (int)roundf(tracked.state.velocity * 1.94384f);
+    const int altFt = (int)roundf(tracked.state.baroAltitude * 3.28084f);
+
     backbuffer.setTextSize(1);
     backbuffer.setTextColor(lgfx::color888(0, 128, 0));
     backbuffer.drawString(tracked.state.callsign, x + 5, y + 5);
-    backbuffer.drawString(String(tracked.state.velocity) + "m/s", x + 5, y + 5 + lineHeight);
-    backbuffer.drawString(String(tracked.state.baroAltitude) + "m", x + 5, y + 5 + lineHeight * 2);
+    backbuffer.drawString(String(speedKt) + "kt", x + 5, y + 5 + lineHeight);
+    backbuffer.drawString(String(altFt) + "ft", x + 5, y + 5 + lineHeight * 2);
 }
 
 void AircraftManager::DrawAircraftIcon(LGFX_Sprite& backbuffer, int x, int y, const TrackedAircraft& tracked) const

@@ -26,7 +26,7 @@
 | 🌀 **Varredura animada** | Sweep com rastro e velocidade configurável (`scanspeed` 0.1–5.0x) |
 | ✈️ **Aeronaves ao vivo** | Dados da OpenSky Network com predição de posição + blend suave |
 | 🧭 **Ícones direcionais** | Bitmap do avião rotacionado pelo `trueTrack` real |
-| 🏷️ **Info de voo** | Callsign, velocidade (m/s) e altitude (m) ao lado do alvo |
+| 🏷️ **Info de voo** | Callsign, velocidade (kt) e altitude (ft) ao lado do alvo |
 | 🛬 **Aeroportos** | Pins amarelos com ICAO, só os que estão na vista atual |
 | 🏠 **HOME / CASA** | Mira branca no ponto de origem + seta de borda quando fora da vista |
 | 🔍 **Zoom touch** | Botões `-` / `+` com auto-repeat e zoom suave animado (0.05°–2.5°) |
